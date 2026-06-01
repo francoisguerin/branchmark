@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Tag Bookmarks</title>
+  <link rel="stylesheet" href="tab.css">
+</head>
+<body>
+  <div id="app">
+    <nav id="topbar">
+      <span class="app-name">Tag Bookmarks</span>
+      <div class="tab-switcher">
+        <button class="tab-btn active" data-tab="tree">Tree View</button>
+        <button class="tab-btn" data-tab="tags">Manage Tags</button>
+      </div>
+    </nav>
+
+    <!-- TREE VIEW -->
+    <section id="view-tree" class="view active">
+      <div id="tree-toolbar">
+        <input type="text" id="tree-search" placeholder="Filter by tag or URL…">
+      </div>
+      <div id="tree-container"></div>
+      <div id="untagged-section"></div>
+    </section>
+
+    <!-- TAG MANAGER -->
+    <section id="view-tags" class="view">
+      <div id="tags-panel">
+        <div id="tags-list-panel">
+          <div id="tags-list-toolbar">
+            <input type="text" id="tags-search" placeholder="Search tags…">
+            <button id="new-tag-btn" class="btn-primary">+ New tag</button>
+          </div>
+          <div id="tags-list"></div>
+        </div>
+        <div id="tag-editor">
+          <div id="editor-placeholder">Select a tag to edit, or create a new one.</div>
+          <div id="editor-form" class="hidden">
+            <div class="field">
+              <label>Name</label>
+              <input type="text" id="editor-name">
+            </div>
+            <div class="field">
+              <label>Color</label>
+              <div id="color-picker"></div>
+            </div>
+            <div class="field">
+              <label>Parent tags</label>
+              <div id="parent-picker"></div>
+            </div>
+            <div id="editor-actions">
+              <button id="editor-save" class="btn-primary">Save</button>
+              <button id="editor-merge" class="btn-secondary">Merge into…</button>
+              <button id="editor-delete" class="btn-danger">Delete</button>
+            </div>
+            <div id="merge-panel" class="hidden">
+              <label>Merge into:</label>
+              <select id="merge-target"></select>
+              <div id="merge-actions">
+                <button id="merge-confirm" class="btn-danger">Confirm merge</button>
+                <button id="merge-cancel" class="btn-secondary">Cancel</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="tab.js"></script>
+</body>
+</html>

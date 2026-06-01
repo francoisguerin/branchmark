@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Tag Bookmarks</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div id="app">
+    <header>
+      <span class="app-name">Tag Bookmarks</span>
+      <button id="open-tab" title="Open full view">Full view ↗</button>
+    </header>
+
+    <div id="page-info">
+      <img id="favicon" src="" alt="" width="16" height="16">
+      <div id="page-meta">
+        <div id="page-title" class="truncate"></div>
+        <div id="page-url" class="truncate muted"></div>
+      </div>
+    </div>
+
+    <div id="tag-section">
+      <div id="tag-chips"></div>
+      <div id="tag-input-wrap">
+        <input type="text" id="tag-input" placeholder="Add or create tag…" autocomplete="off" spellcheck="false">
+        <div id="tag-dropdown" class="hidden"></div>
+      </div>
+    </div>
+
+    <div id="suggestions" class="hidden">
+      <span class="suggestions-label">Suggested:</span>
+      <div id="suggestion-chips"></div>
+    </div>
+
+    <div id="actions">
+      <button id="untrack-btn" class="btn-danger hidden">Remove from tracking</button>
+      <button id="track-btn" class="btn-primary">Track this page</button>
+    </div>
+  </div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

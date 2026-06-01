@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Tag Bookmarks",
+  "version": "1.0.0",
+  "description": "Organize URLs with hierarchical tags",
+  "permissions": ["storage", "tabs", "activeTab"],
+  "action": {
+    "default_popup": "popup/popup.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  }
+}
