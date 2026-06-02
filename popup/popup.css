@@ -267,3 +267,24 @@ button {
 .btn-danger:hover { background: #fecaca; }
 
 .hidden { display: none !important; }
+
+#popup-toast {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 8px 20px rgba(0,0,0,.14);
+  font-size: 12px;
+  z-index: 20;
+}
+
+#popup-toast.error {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+}

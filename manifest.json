@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Tag Bookmarks",
+  "name": "Branchmarks",
   "version": "1.0.0",
   "description": "Organize URLs with hierarchical tags",
   "permissions": ["storage", "tabs", "activeTab"],
@@ -10,5 +10,12 @@
   "background": {
     "service_worker": "background.js",
     "type": "module"
-  }
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content/ribbon.js"],
+      "run_at": "document_idle"
+    }
+  ]
 }

@@ -1,8 +1,23 @@
 import {
-  getAllData, createTag, updateTag, deleteTag, mergeTags, updateUrlTags,
   getEffectiveColor, getRoots, getChildren, sortByName,
-  getDescendants, wouldCreateCycle
+  getDescendants
 } from '../shared/storage.js';
+import {
+  clearRepairReport,
+  createTag,
+  deleteTag,
+  exportBackup,
+  getAllData,
+  getRepairReport,
+  mergeTags,
+  replaceAllData,
+  trackUrl,
+  unignoreUrl,
+  untrackUrl,
+  updateTag,
+  updateUrlReadStatus,
+  updateUrlTags,
+} from '../shared/api.js';
 
 const COLORS = [
   { label: 'Red',    value: '#ef4444' },
@@ -19,7 +34,8 @@ const COLORS = [
 
 const $ = id => document.getElementById(id);
 
-let state = { tags: [], urls: [] };
+let state = { tags: [], urls: [], indexes: null };
+let openWindows = [];
 let selectedTagId = null; // tag being edited
 
 // ── Bootstrap ─────────────────────────────────────────────────────────────────
@@ -27,9 +43,14 @@ let selectedTagId = null; // tag being edited
 async function init() {
   state = await getAllData();
   bindTabSwitcher();
+  await renderRepairBanner();
   renderTree();
+  await renderOpenTabs();
   renderTagList();
+  renderIgnoredList();
   bindTagManager();
+  bindDataTools();
+  bindOpenTabsView();
 
   // Close any open inline tag dropdown when clicking outside
   document.addEventListener('click', e => {
@@ -38,6 +59,55 @@ async function init() {
         .forEach(d => d.classList.add('hidden'));
     }
   });
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes.branchmarkData) {
+      refreshAll().catch(console.error);
+    }
+  });
+}
+
+async function refreshAll() {
+  const openIds = getOpenTagIds();
+  state = await getAllData();
+  if (selectedTagId && !state.indexes.tagsById.has(selectedTagId)) selectedTagId = null;
+  renderTree($('tree-search').value);
+  restoreOpenTagIds(openIds);
+  await renderOpenTabs($('windows-search')?.value || '');
+  renderTagList($('tags-search').value);
+  renderIgnoredList($('ignored-search').value);
+  await renderRepairBanner();
+}
+
+async function renderRepairBanner() {
+  const banner = $('repair-banner');
+  if (!banner) return;
+  const repair = await getRepairReport();
+  banner.innerHTML = '';
+  banner.classList.toggle('hidden', !repair);
+  if (!repair) return;
+
+  const text = document.createElement('span');
+  const count = repair.quarantined?.length || 0;
+  text.textContent = `Storage was repaired. ${count} invalid record${count === 1 ? '' : 's'} quarantined. A raw backup was preserved in local extension storage.`;
+
+  const details = document.createElement('button');
+  details.className = 'btn-secondary';
+  details.textContent = 'Details';
+  details.addEventListener('click', () => {
+    const lines = (repair.quarantined || []).map(item => `${item.type}: ${item.reason}`).join('\n') || 'No quarantined records.';
+    showToast(lines, 'info');
+  });
+
+  const dismiss = document.createElement('button');
+  dismiss.className = 'btn-secondary';
+  dismiss.textContent = 'Dismiss';
+  dismiss.addEventListener('click', async () => {
+    await clearRepairReport();
+    banner.classList.add('hidden');
+  });
+
+  banner.append(text, details, dismiss);
 }
 
 // ── Tab switcher ──────────────────────────────────────────────────────────────
@@ -49,8 +119,159 @@ function bindTabSwitcher() {
       document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
       btn.classList.add('active');
       $(`view-${btn.dataset.tab}`).classList.add('active');
+      if (btn.dataset.tab === 'windows') renderOpenTabs($('windows-search')?.value || '').catch(console.error);
     });
   });
+}
+
+// ── Open Windows / Tabs ───────────────────────────────────────────────────────
+
+function bindOpenTabsView() {
+  $('windows-search').addEventListener('input', event => renderOpenTabs(event.target.value).catch(console.error));
+  $('windows-refresh').addEventListener('click', () => renderOpenTabs($('windows-search').value, { reload: true }).catch(console.error));
+}
+
+function getOpenWindows() {
+  return new Promise((resolve, reject) => {
+    chrome.windows.getAll({ populate: true, windowTypes: ['normal'] }, windows => {
+      const err = chrome.runtime.lastError;
+      if (err) reject(new Error(err.message));
+      else resolve(windows || []);
+    });
+  });
+}
+
+async function renderOpenTabs(filter = '', { reload = false } = {}) {
+  const list = $('windows-list');
+  if (!list) return;
+  if (reload || openWindows.length === 0) openWindows = await getOpenWindows();
+
+  const q = filter.trim().toLowerCase();
+  list.innerHTML = '';
+
+  const visibleWindows = openWindows
+    .map(win => ({
+      ...win,
+      tabs: (win.tabs || []).filter(tab => openTabMatches(tab, q)),
+    }))
+    .filter(win => win.tabs.length > 0);
+
+  if (!visibleWindows.length) {
+    list.innerHTML = '<div class="empty-tree">No open tabs found.</div>';
+    return;
+  }
+
+  visibleWindows.forEach((win, index) => list.appendChild(renderWindowGroup(win, index)));
+}
+
+function openTabMatches(tab, q) {
+  if (!q) return true;
+  const tracked = getTrackedRecordForHref(tab.url);
+  const tagNames = (tracked?.tagIds || []).map(id => state.indexes?.tagsById.get(id)?.name || '');
+  const trackedState = tracked ? 'tracked saved' : 'untracked unsaved';
+  return [tab.title, tab.url, trackedState, ...tagNames].join(' ').toLowerCase().includes(q);
+}
+
+function renderWindowGroup(win, index) {
+  const group = document.createElement('section');
+  group.className = 'window-group';
+
+  const header = document.createElement('div');
+  header.className = 'window-header';
+  header.textContent = `Window ${index + 1} (${win.tabs.length})`;
+  group.appendChild(header);
+
+  const tabs = document.createElement('div');
+  tabs.className = 'open-tab-list';
+  win.tabs.forEach(tab => tabs.appendChild(renderOpenTabItem(tab)));
+  group.appendChild(tabs);
+
+  return group;
+}
+
+function renderOpenTabItem(tab) {
+  const tracked = getTrackedRecordForHref(tab.url);
+  const item = document.createElement('div');
+  item.className = `open-tab-item${tracked ? ' tracked' : ''}`;
+
+  const favicon = document.createElement('img');
+  favicon.src = tab.favIconUrl || '';
+  favicon.alt = '';
+  favicon.width = 16;
+  favicon.height = 16;
+  favicon.onerror = () => { favicon.style.visibility = 'hidden'; };
+
+  const meta = document.createElement('div');
+  meta.className = 'open-tab-meta';
+
+  const title = document.createElement('a');
+  title.className = 'open-tab-title';
+  title.href = tab.url || '#';
+  title.target = '_blank';
+  title.rel = 'noopener noreferrer';
+  title.textContent = tab.title || tab.url || 'Untitled tab';
+  title.title = tab.title || tab.url || '';
+
+  const href = document.createElement('span');
+  href.className = 'open-tab-href';
+  href.textContent = tab.url || '';
+
+  meta.append(title, href);
+
+  const status = document.createElement('span');
+  status.className = `open-tab-status${tracked ? ' tracked' : ''}`;
+  status.textContent = tracked ? 'Tracked' : 'Not tracked';
+
+  const tags = document.createElement('div');
+  tags.className = 'open-tab-tags';
+  if (tracked) {
+    tags.appendChild(renderUrlTagRow(tracked));
+  } else {
+    tags.textContent = 'No tags';
+  }
+
+  const actions = document.createElement('div');
+  actions.className = 'open-tab-actions';
+  actions.appendChild(tracked ? renderUntrackTabButton(tracked) : renderTrackTabButton(tab));
+
+  item.append(favicon, meta, status, tags, actions);
+  return item;
+}
+
+function getTrackedRecordForHref(href) {
+  if (!href) return null;
+  return state.indexes?.urlsByHref.get(href) || state.urls.find(url => url.url === href) || null;
+}
+
+function renderTrackTabButton(tab) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn-primary open-tab-action';
+  button.textContent = 'Track';
+  button.disabled = !/^https?:\/\//.test(tab.url || '');
+  button.title = button.disabled ? 'Only http and https tabs can be tracked' : 'Track this tab';
+  button.addEventListener('click', async () => {
+    await trackUrl({
+      url: tab.url,
+      title: tab.title || tab.url,
+      favicon: tab.favIconUrl || '',
+      tagIds: [],
+    });
+    await refreshAll();
+  });
+  return button;
+}
+
+function renderUntrackTabButton(url) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn-secondary open-tab-action';
+  button.textContent = 'Untrack';
+  button.addEventListener('click', async () => {
+    await untrackUrl(url.id);
+    await refreshAll();
+  });
+  return button;
 }
 
 // ── Tree View ─────────────────────────────────────────────────────────────────
@@ -61,7 +282,7 @@ function renderTree(filter = '') {
   container.innerHTML = '';
   untaggedSection.innerHTML = '';
 
-  const q = filter.toLowerCase();
+  const q = filter.trim().toLowerCase();
   const { tags, urls } = state;
 
   if (tags.length === 0 && urls.length === 0) {
@@ -71,12 +292,12 @@ function renderTree(filter = '') {
 
   const roots = getRoots(tags);
   for (const tag of roots) {
-    const el = renderTagNode(tag, 0, new Set());
+    const el = renderTagNode(tag, 0, new Set(), q);
     if (el) container.appendChild(el);
   }
 
   // Untagged URLs
-  const untagged = urls.filter(u => u.tagIds.length === 0);
+  const untagged = urls.filter(u => u.tagIds.length === 0 && (!q || urlMatches(u, q)));
   if (untagged.length > 0) {
     const header = document.createElement('div');
     header.className = 'untagged-header';
@@ -85,18 +306,21 @@ function renderTree(filter = '') {
     untaggedSection.appendChild(renderUrlList(untagged));
   }
 
-  // Apply filter after rendering
-  if (q) applyFilter(q);
+  if (!container.children.length && !untaggedSection.children.length) {
+    container.innerHTML = '<div class="empty-tree">No matching bookmarks or tags.</div>';
+  }
 }
 
-function renderTagNode(tag, depth, ancestorIds) {
+function renderTagNode(tag, depth, ancestorIds, q = '') {
   if (ancestorIds.has(tag.id)) return null; // cycle guard
 
-  const { tags, urls } = state;
-  const children = getChildren(tag.id, tags);
-  const tagUrls = urls.filter(u => u.tagIds.includes(tag.id));
-  const color = getEffectiveColor(tag, tags) || '#d1d5db';
+  const { tags, indexes } = state;
+  const children = getChildren(tag.id, indexes || tags);
+  const tagUrls = indexes?.urlsByTagId.get(tag.id) || [];
+  const visibleUrls = q ? tagUrls.filter(url => urlMatches(url, q)) : tagUrls;
+  const color = getEffectiveColor(tag, indexes?.tagsById || tags) || '#d1d5db';
   const isLeaf = children.length === 0 && tagUrls.length === 0;
+  const tagSelfMatches = !q || tag.name.toLowerCase().includes(q);
 
   const wrapper = document.createElement('div');
   wrapper.className = `tree-tag${isLeaf ? ' leaf' : ''}`;
@@ -116,15 +340,20 @@ function renderTagNode(tag, depth, ancestorIds) {
   const childrenEl = document.createElement('div');
   childrenEl.className = 'tree-tag-children';
 
-  if (tagUrls.length > 0) {
-    childrenEl.appendChild(renderUrlList(tagUrls));
+  if (visibleUrls.length > 0) {
+    childrenEl.appendChild(renderUrlList(visibleUrls));
   }
 
   const nextAncestors = new Set([...ancestorIds, tag.id]);
+  const childEls = [];
   for (const child of children) {
-    const childEl = renderTagNode(child, depth + 1, nextAncestors);
-    if (childEl) childrenEl.appendChild(childEl);
+    const childEl = renderTagNode(child, depth + 1, nextAncestors, q);
+    if (childEl) childEls.push(childEl);
   }
+  childEls.forEach(childEl => childrenEl.appendChild(childEl));
+
+  if (q && !tagSelfMatches && visibleUrls.length === 0 && childEls.length === 0) return null;
+  if (q) wrapper.classList.add('open');
 
   wrapper.appendChild(childrenEl);
   return wrapper;
@@ -148,13 +377,14 @@ function renderUrlItem(url) {
   favicon.height = 14;
   favicon.onerror = () => { favicon.style.visibility = 'hidden'; };
 
-  const info = document.createElement('div');
-  info.className = 'url-info';
+  const row = document.createElement('div');
+  row.className = 'url-line';
 
   const title = document.createElement('a');
   title.className = 'url-title';
   title.href = url.url;
   title.target = '_blank';
+  title.rel = 'noopener noreferrer';
   title.title = url.title || url.url;
   title.textContent = url.title || url.url;
 
@@ -162,13 +392,31 @@ function renderUrlItem(url) {
   href.className = 'url-href';
   href.textContent = url.url;
 
+  const meta = document.createElement('div');
+  meta.className = 'url-meta';
+  meta.append(title, href);
+
   const date = document.createElement('span');
   date.className = 'url-date';
   date.textContent = formatDate(url.addedAt);
 
-  info.append(title, href, date, renderUrlTagRow(url));
-  item.append(favicon, info);
+  row.append(meta, date, renderReadButton(url), renderUrlTagRow(url));
+  item.append(favicon, row);
   return item;
+}
+
+function renderReadButton(url) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `url-read-toggle${url.toRead === false ? ' read' : ''}`;
+  button.textContent = url.toRead === false ? 'Read' : 'To read';
+  button.title = url.toRead === false ? 'Mark as to read' : 'Mark as read';
+  button.addEventListener('click', async event => {
+    event.preventDefault();
+    event.stopPropagation();
+    await setUrlReadStatus(url.id, url.toRead === false);
+  });
+  return button;
 }
 
 function renderUrlTagRow(url) {
@@ -177,9 +425,9 @@ function renderUrlTagRow(url) {
 
   // Chips for existing tags
   for (const tagId of url.tagIds) {
-    const tag = state.tags.find(t => t.id === tagId);
+    const tag = state.indexes?.tagsById.get(tagId) || state.tags.find(t => t.id === tagId);
     if (!tag) continue;
-    const color = getEffectiveColor(tag, state.tags) || '#d1d5db';
+    const color = getEffectiveColor(tag, state.indexes?.tagsById || state.tags) || '#d1d5db';
 
     const chip = document.createElement('span');
     chip.className = 'url-tag-chip';
@@ -260,7 +508,7 @@ function populateTagOptions(container, url, query) {
   );
 
   for (const tag of candidates) {
-    const color = getEffectiveColor(tag, state.tags) || '#d1d5db';
+    const color = getEffectiveColor(tag, state.indexes?.tagsById || state.tags) || '#d1d5db';
     const opt = document.createElement('div');
     opt.className = 'url-tag-option';
 
@@ -297,29 +545,41 @@ function getOpenTagIds() {
 
 function restoreOpenTagIds(ids) {
   for (const id of ids) {
-    const el = document.querySelector(`.tree-tag[data-tag-id="${id}"]`);
+    const el = [...document.querySelectorAll('.tree-tag')]
+      .find(node => node.dataset.tagId === id);
     if (el) el.classList.add('open');
   }
 }
 
 async function addTagToUrl(urlId, tagId) {
-  const url = state.urls.find(u => u.id === urlId);
+  const url = state.indexes?.urlsById.get(urlId) || state.urls.find(u => u.id === urlId);
   if (!url || url.tagIds.includes(tagId)) return;
   const openIds = getOpenTagIds();
   await updateUrlTags(urlId, [...url.tagIds, tagId]);
   state = await getAllData();
   renderTree($('tree-search').value);
+  await renderOpenTabs($('windows-search')?.value || '');
   // Restore previous open state and also expand the tag the URL was just added to
   restoreOpenTagIds([...openIds, tagId]);
 }
 
 async function removeTagFromUrl(urlId, tagId) {
-  const url = state.urls.find(u => u.id === urlId);
+  const url = state.indexes?.urlsById.get(urlId) || state.urls.find(u => u.id === urlId);
   if (!url) return;
   const openIds = getOpenTagIds();
   await updateUrlTags(urlId, url.tagIds.filter(id => id !== tagId));
   state = await getAllData();
   renderTree($('tree-search').value);
+  await renderOpenTabs($('windows-search')?.value || '');
+  restoreOpenTagIds(openIds);
+}
+
+async function setUrlReadStatus(urlId, toRead) {
+  const openIds = getOpenTagIds();
+  await updateUrlReadStatus(urlId, toRead);
+  state = await getAllData();
+  renderTree($('tree-search').value);
+  await renderOpenTabs($('windows-search')?.value || '');
   restoreOpenTagIds(openIds);
 }
 
@@ -330,16 +590,13 @@ function countLabel(urlCount, childCount) {
   return parts.join(', ') || '—';
 }
 
-function applyFilter(q) {
-  const container = $('tree-container');
-  container.querySelectorAll('.tree-tag').forEach(el => {
-    const name = el.querySelector('.tag-name')?.textContent.toLowerCase() || '';
-    const urlTitles = [...el.querySelectorAll('.url-title')].map(a => a.textContent.toLowerCase());
-    const urlHrefs = [...el.querySelectorAll('.url-href')].map(s => s.textContent.toLowerCase());
-    const matches = name.includes(q) || urlTitles.some(t => t.includes(q)) || urlHrefs.some(h => h.includes(q));
-    el.style.display = matches ? '' : 'none';
-    if (matches) el.classList.add('open');
-  });
+function urlMatches(url, q) {
+  const tagNames = url.tagIds.map(id => state.indexes?.tagsById.get(id)?.name || '');
+  const readState = url.toRead === false ? 'read' : 'to read unread';
+  const haystack = [url.title, url.url, formatDate(url.addedAt), readState, ...tagNames]
+    .join(' ')
+    .toLowerCase();
+  return haystack.includes(q);
 }
 
 $('tree-search').addEventListener('input', e => renderTree(e.target.value));
@@ -349,29 +606,144 @@ $('tree-search').addEventListener('input', e => renderTree(e.target.value));
 function renderTagList(filterQ = '') {
   const list = $('tags-list');
   list.innerHTML = '';
-  const q = filterQ.toLowerCase();
-  const filtered = sortByName(state.tags).filter(t => t.name.toLowerCase().includes(q));
+  const q = filterQ.trim().toLowerCase();
+  const roots = getRoots(state.tags);
 
-  if (filtered.length === 0) {
+  if (state.tags.length === 0) {
     list.innerHTML = '<div style="padding:10px;color:var(--muted);font-size:12px;">No tags found.</div>';
     return;
   }
 
-  for (const tag of filtered) {
-    const color = getEffectiveColor(tag, state.tags) || '#d1d5db';
-    const item = document.createElement('div');
-    item.className = `tag-list-item${tag.id === selectedTagId ? ' selected' : ''}`;
-    item.dataset.id = tag.id;
-    item.innerHTML = `<span class="dot" style="background:${color}"></span>${escapeHtml(tag.name)}`;
-    item.addEventListener('click', () => openEditor(tag.id));
-    list.appendChild(item);
+  for (const tag of roots) {
+    const el = renderManageTagNode(tag, new Set(), q);
+    if (el) list.appendChild(el);
   }
+
+  if (!list.children.length) {
+    list.innerHTML = '<div style="padding:10px;color:var(--muted);font-size:12px;">No tags found.</div>';
+  }
+}
+
+function renderManageTagNode(tag, ancestorIds, q = '') {
+  if (ancestorIds.has(tag.id)) return null;
+
+  const children = getChildren(tag.id, state.indexes || state.tags);
+  const childEls = [];
+  const nextAncestors = new Set([...ancestorIds, tag.id]);
+  for (const child of children) {
+    const childEl = renderManageTagNode(child, nextAncestors, q);
+    if (childEl) childEls.push(childEl);
+  }
+
+  const selfMatches = !q || tag.name.toLowerCase().includes(q);
+  if (q && !selfMatches && childEls.length === 0) return null;
+
+  const color = getEffectiveColor(tag, state.indexes?.tagsById || state.tags) || '#d1d5db';
+  const wrapper = document.createElement('div');
+  wrapper.className = 'tag-list-node open';
+  wrapper.dataset.tagId = tag.id;
+
+  const item = document.createElement('div');
+  item.className = `tag-list-item${tag.id === selectedTagId ? ' selected' : ''}`;
+  item.dataset.id = tag.id;
+  item.innerHTML = `
+    <span class="chevron">${children.length ? '▶' : ''}</span>
+    <span class="dot" style="background:${color}"></span>
+    <span class="tag-list-name">${escapeHtml(tag.name)}</span>
+    <button class="tag-list-child" title="Add child tag" data-id="${tag.id}">+</button>
+  `;
+  item.addEventListener('click', () => openEditor(tag.id));
+  item.querySelector('.chevron')?.addEventListener('click', e => {
+    e.stopPropagation();
+    wrapper.classList.toggle('open');
+  });
+  item.querySelector('.tag-list-child')?.addEventListener('click', e => {
+    e.stopPropagation();
+    openNewTagForm([tag.id]);
+  });
+  wrapper.appendChild(item);
+
+  if (childEls.length) {
+    const childrenEl = document.createElement('div');
+    childrenEl.className = 'tag-list-children';
+    childEls.forEach(childEl => childrenEl.appendChild(childEl));
+    wrapper.appendChild(childrenEl);
+  }
+
+  return wrapper;
 }
 
 $('tags-search').addEventListener('input', e => renderTagList(e.target.value));
 
+// ── Ignored URLs ──────────────────────────────────────────────────────────────
+
+function renderIgnoredList(filterQ = '') {
+  const list = $('ignored-list');
+  if (!list) return;
+  list.innerHTML = '';
+
+  const q = filterQ.trim().toLowerCase();
+  const ignoredUrls = (state.ignoredUrls || []).filter(url => {
+    if (!q) return true;
+    return [url.title, url.url, formatDate(url.ignoredAt)].join(' ').toLowerCase().includes(q);
+  });
+
+  if (!ignoredUrls.length) {
+    list.innerHTML = '<div class="empty-tree">No ignored URLs.</div>';
+    return;
+  }
+
+  for (const url of ignoredUrls) list.appendChild(renderIgnoredItem(url));
+}
+
+function renderIgnoredItem(url) {
+  const item = document.createElement('div');
+  item.className = 'ignored-item';
+
+  const favicon = document.createElement('img');
+  favicon.src = url.favicon || '';
+  favicon.alt = '';
+  favicon.width = 14;
+  favicon.height = 14;
+  favicon.onerror = () => { favicon.style.visibility = 'hidden'; };
+
+  const title = document.createElement('a');
+  title.className = 'ignored-title';
+  title.href = url.url;
+  title.target = '_blank';
+  title.rel = 'noopener noreferrer';
+  title.textContent = url.title || url.url;
+  title.title = url.title || url.url;
+
+  const href = document.createElement('span');
+  href.className = 'ignored-href';
+  href.textContent = url.url;
+
+  const date = document.createElement('span');
+  date.className = 'ignored-date';
+  date.textContent = formatDate(url.ignoredAt);
+
+  const remove = document.createElement('button');
+  remove.className = 'btn-secondary ignored-remove';
+  remove.textContent = 'Remove';
+  remove.addEventListener('click', async () => {
+    await unignoreUrl(url.url);
+    state = await getAllData();
+    renderIgnoredList($('ignored-search').value);
+  });
+
+  item.append(favicon, title, href, date, remove);
+  return item;
+}
+
+$('ignored-search').addEventListener('input', e => renderIgnoredList(e.target.value));
+
 function bindTagManager() {
   $('new-tag-btn').addEventListener('click', () => openNewTagForm());
+  $('editor-child').addEventListener('click', () => {
+    if (selectedTagId) openNewTagForm([selectedTagId]);
+  });
+  $('editor-parent').addEventListener('click', createParentForSelectedTag);
   $('editor-save').addEventListener('click', saveTag);
   $('editor-delete').addEventListener('click', deleteSelectedTag);
   $('editor-merge').addEventListener('click', toggleMergePanel);
@@ -383,11 +755,13 @@ function bindTagManager() {
 
 function openEditor(tagId) {
   selectedTagId = tagId;
-  const tag = state.tags.find(t => t.id === tagId);
+  const tag = state.indexes?.tagsById.get(tagId) || state.tags.find(t => t.id === tagId);
   if (!tag) return;
 
   $('editor-placeholder').classList.add('hidden');
   $('editor-form').classList.remove('hidden');
+  $('editor-child').classList.remove('hidden');
+  $('editor-parent').classList.remove('hidden');
   $('merge-panel').classList.add('hidden');
 
   $('editor-name').value = tag.name;
@@ -398,15 +772,17 @@ function openEditor(tagId) {
   populateMergeTarget(tagId);
 }
 
-function openNewTagForm() {
+function openNewTagForm(parentIds = []) {
   selectedTagId = null;
   $('editor-placeholder').classList.add('hidden');
   $('editor-form').classList.remove('hidden');
+  $('editor-child').classList.add('hidden');
+  $('editor-parent').classList.add('hidden');
   $('merge-panel').classList.add('hidden');
   $('editor-name').value = '';
 
   renderColorPicker(null);
-  renderParentPicker(null);
+  renderParentPicker(null, parentIds);
   renderTagList();
 }
 
@@ -447,7 +823,7 @@ function getSelectedColor() {
   return selected.dataset.color || null;
 }
 
-function renderParentPicker(editingTag) {
+function renderParentPicker(editingTag, selectedParentIds = []) {
   const picker = $('parent-picker');
   picker.innerHTML = '';
 
@@ -455,7 +831,7 @@ function renderParentPicker(editingTag) {
   const forbidden = new Set();
   if (editingTag) {
     forbidden.add(editingTag.id);
-    getDescendants(editingTag.id, state.tags).forEach(id => forbidden.add(id));
+    getDescendants(editingTag.id, state.indexes || state.tags).forEach(id => forbidden.add(id));
   }
 
   const candidates = sortByName(state.tags).filter(t => !forbidden.has(t.id));
@@ -466,8 +842,8 @@ function renderParentPicker(editingTag) {
   }
 
   for (const tag of candidates) {
-    const color = getEffectiveColor(tag, state.tags) || '#d1d5db';
-    const checked = editingTag?.parentIds.includes(tag.id) ?? false;
+    const color = getEffectiveColor(tag, state.indexes?.tagsById || state.tags) || '#d1d5db';
+    const checked = editingTag?.parentIds.includes(tag.id) ?? selectedParentIds.includes(tag.id);
     const row = document.createElement('div');
     row.className = 'parent-option';
     const uid = `parent-${tag.id}`;
@@ -506,14 +882,44 @@ async function saveTag() {
     renderTagList($('tags-search').value);
     openEditor(selectedTagId);
   } catch (e) {
-    alert(e.message);
+    showToast(e.message, 'error');
+  }
+}
+
+async function createParentForSelectedTag() {
+  if (!selectedTagId) return;
+  const child = state.indexes?.tagsById.get(selectedTagId) || state.tags.find(t => t.id === selectedTagId);
+  if (!child) return;
+
+  const name = await promptDialog({
+    title: 'New parent tag',
+    message: `Create a new parent tag for "${child.name}".`,
+    placeholder: 'Parent tag name',
+  });
+  if (!name?.trim()) return;
+
+  try {
+    const parent = await createTag({ name: name.trim() });
+    await updateTag(child.id, { parentIds: [...child.parentIds, parent.id] });
+    state = await getAllData();
+    renderTree($('tree-search').value);
+    renderTagList($('tags-search').value);
+    openEditor(child.id);
+  } catch (error) {
+    showToast(error.message, 'error');
   }
 }
 
 async function deleteSelectedTag() {
   if (!selectedTagId) return;
-  const tag = state.tags.find(t => t.id === selectedTagId);
-  if (!confirm(`Delete tag "${tag?.name}"? URLs and child tags will not be deleted, only this tag will be removed.`)) return;
+  const tag = state.indexes?.tagsById.get(selectedTagId) || state.tags.find(t => t.id === selectedTagId);
+  const confirmed = await confirmDialog({
+    title: 'Delete tag',
+    message: `Delete "${tag?.name}"? URLs and child tags will not be deleted; only this tag will be removed.`,
+    confirmLabel: 'Delete',
+    danger: true,
+  });
+  if (!confirmed) return;
 
   await deleteTag(selectedTagId);
   state = await getAllData();
@@ -549,9 +955,15 @@ async function confirmMerge() {
   const targetId = $('merge-target').value;
   if (!targetId) return;
 
-  const source = state.tags.find(t => t.id === selectedTagId);
-  const target = state.tags.find(t => t.id === targetId);
-  if (!confirm(`Merge "${source?.name}" into "${target?.name}"? This cannot be undone.`)) return;
+  const source = state.indexes?.tagsById.get(selectedTagId) || state.tags.find(t => t.id === selectedTagId);
+  const target = state.indexes?.tagsById.get(targetId) || state.tags.find(t => t.id === targetId);
+  const confirmed = await confirmDialog({
+    title: 'Merge tags',
+    message: `Merge "${source?.name}" into "${target?.name}"? This cannot be undone.`,
+    confirmLabel: 'Merge',
+    danger: true,
+  });
+  if (!confirmed) return;
 
   await mergeTags(selectedTagId, targetId);
   state = await getAllData();
@@ -561,6 +973,203 @@ async function confirmMerge() {
   $('editor-placeholder').classList.remove('hidden');
   renderTree($('tree-search').value);
   renderTagList($('tags-search').value);
+}
+
+// ── Import / Export ───────────────────────────────────────────────────────────
+
+function bindDataTools() {
+  $('export-json').addEventListener('click', exportJsonBackup);
+  $('import-json').addEventListener('click', () => $('import-json-file').click());
+  $('import-json-file').addEventListener('change', importJsonBackup);
+}
+
+async function exportJsonBackup() {
+  try {
+    const backup = await exportBackup();
+    downloadJson(backup, `branchmarks-backup-${dateStamp()}.json`);
+  } catch (error) {
+    showToast(`Export failed: ${error.message}`, 'error');
+  }
+}
+
+async function importJsonBackup(event) {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  if (!file) return;
+
+  try {
+    const backup = JSON.parse(await file.text());
+    if (!Array.isArray(backup.tags) || !Array.isArray(backup.urls)) {
+      throw new Error('Backup must include tags and urls arrays');
+    }
+    const confirmed = await confirmDialog({
+      title: 'Import backup',
+      message: 'Replace your current Branchmarks data with this JSON backup?',
+      confirmLabel: 'Replace',
+      danger: true,
+    });
+    if (!confirmed) return;
+    state = await replaceAllData({ tags: backup.tags, urls: backup.urls, ignoredUrls: backup.ignoredUrls || [] });
+    selectedTagId = null;
+    renderTree($('tree-search').value);
+    renderTagList($('tags-search').value);
+    renderIgnoredList($('ignored-search').value);
+  } catch (error) {
+    showToast(`Import failed: ${error.message}`, 'error');
+  }
+}
+
+function downloadJson(value, filename) {
+  const blob = new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function dateStamp() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+// ── In-app Feedback ───────────────────────────────────────────────────────────
+
+function ensureDialogStyles() {
+  if (document.getElementById('branchmarks-dialog-style')) return;
+  const style = document.createElement('style');
+  style.id = 'branchmarks-dialog-style';
+  style.textContent = `
+    .bm-dialog-backdrop {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(15, 23, 42, .28);
+      z-index: 2000;
+    }
+    .bm-dialog {
+      width: min(420px, calc(100vw - 32px));
+      padding: 18px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      box-shadow: 0 18px 48px rgba(15, 23, 42, .2);
+    }
+    .bm-dialog h2 {
+      margin: 0 0 8px;
+      font-size: 16px;
+      line-height: 1.3;
+    }
+    .bm-dialog p {
+      margin: 0 0 14px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .bm-dialog input {
+      width: 100%;
+      margin-bottom: 14px;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      font: inherit;
+    }
+    .bm-dialog-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    #bm-toast {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      max-width: 360px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      color: var(--text);
+      box-shadow: 0 12px 32px rgba(15, 23, 42, .18);
+      z-index: 2100;
+      font-size: 13px;
+    }
+    #bm-toast.error {
+      border-color: #fecaca;
+      background: #fef2f2;
+      color: #991b1b;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+function confirmDialog({ title, message, confirmLabel = 'Confirm', danger = false }) {
+  return dialog({ title, message, confirmLabel, danger, kind: 'confirm' });
+}
+
+function promptDialog({ title, message, placeholder = '', confirmLabel = 'Create' }) {
+  return dialog({ title, message, placeholder, confirmLabel, kind: 'prompt' });
+}
+
+function dialog({ title, message, placeholder, confirmLabel, danger = false, kind }) {
+  ensureDialogStyles();
+  return new Promise(resolve => {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'bm-dialog-backdrop';
+    const panel = document.createElement('div');
+    panel.className = 'bm-dialog';
+
+    const heading = document.createElement('h2');
+    heading.textContent = title;
+    const body = document.createElement('p');
+    body.textContent = message;
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.placeholder = placeholder || '';
+    input.classList.toggle('hidden', kind !== 'prompt');
+
+    const actions = document.createElement('div');
+    actions.className = 'bm-dialog-actions';
+    const cancel = document.createElement('button');
+    cancel.className = 'btn-secondary';
+    cancel.textContent = 'Cancel';
+    const confirm = document.createElement('button');
+    confirm.className = danger ? 'btn-danger' : 'btn-primary';
+    confirm.textContent = confirmLabel;
+
+    actions.append(cancel, confirm);
+    panel.append(heading, body, input, actions);
+    backdrop.appendChild(panel);
+    document.body.appendChild(backdrop);
+
+    const close = value => {
+      backdrop.remove();
+      resolve(value);
+    };
+    cancel.addEventListener('click', () => close(kind === 'prompt' ? null : false));
+    confirm.addEventListener('click', () => close(kind === 'prompt' ? input.value.trim() : true));
+    backdrop.addEventListener('click', event => {
+      if (event.target === backdrop) close(kind === 'prompt' ? null : false);
+    });
+    panel.addEventListener('keydown', event => {
+      if (event.key === 'Escape') close(kind === 'prompt' ? null : false);
+      if (event.key === 'Enter') close(kind === 'prompt' ? input.value.trim() : true);
+    });
+    (kind === 'prompt' ? input : confirm).focus();
+  });
+}
+
+function showToast(message, variant = 'info') {
+  ensureDialogStyles();
+  document.getElementById('bm-toast')?.remove();
+  const toast = document.createElement('div');
+  toast.id = 'bm-toast';
+  toast.className = variant;
+  toast.textContent = message;
+  document.body.appendChild(toast);
+  setTimeout(() => toast.remove(), 4500);
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -575,4 +1184,10 @@ function escapeHtml(str) {
   return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-init();
+init().catch(error => {
+  console.error('Branchmarks manager failed to initialize:', error);
+  const container = $('tree-container');
+  if (container) {
+    container.innerHTML = `<div class="empty-tree">Branchmarks failed to load: ${escapeHtml(error.message || String(error))}</div>`;
+  }
+});

@@ -2,26 +2,43 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Tag Bookmarks</title>
+  <title>Branchmarks</title>
   <link rel="stylesheet" href="tab.css">
 </head>
 <body>
   <div id="app">
     <nav id="topbar">
-      <span class="app-name">Tag Bookmarks</span>
+      <span class="app-name">Branchmarks</span>
       <div class="tab-switcher">
         <button class="tab-btn active" data-tab="tree">Tree View</button>
+        <button class="tab-btn" data-tab="windows">Open Tabs</button>
         <button class="tab-btn" data-tab="tags">Manage Tags</button>
+        <button class="tab-btn" data-tab="ignored">Ignored URLs</button>
       </div>
     </nav>
+    <div id="repair-banner" class="hidden"></div>
 
     <!-- TREE VIEW -->
     <section id="view-tree" class="view active">
       <div id="tree-toolbar">
         <input type="text" id="tree-search" placeholder="Filter by tag or URL…">
+        <div id="data-tools">
+          <button id="export-json" class="btn-secondary">Export JSON</button>
+          <button id="import-json" class="btn-secondary">Import JSON</button>
+          <input type="file" id="import-json-file" accept="application/json,.json" class="hidden">
+        </div>
       </div>
       <div id="tree-container"></div>
       <div id="untagged-section"></div>
+    </section>
+
+    <!-- OPEN WINDOWS / TABS -->
+    <section id="view-windows" class="view">
+      <div id="windows-toolbar">
+        <input type="text" id="windows-search" placeholder="Filter open tabs...">
+        <button id="windows-refresh" class="btn-secondary">Refresh</button>
+      </div>
+      <div id="windows-list"></div>
     </section>
 
     <!-- TAG MANAGER -->
@@ -51,6 +68,8 @@
             </div>
             <div id="editor-actions">
               <button id="editor-save" class="btn-primary">Save</button>
+              <button id="editor-child" class="btn-secondary hidden">New child</button>
+              <button id="editor-parent" class="btn-secondary hidden">New parent</button>
               <button id="editor-merge" class="btn-secondary">Merge into…</button>
               <button id="editor-delete" class="btn-danger">Delete</button>
             </div>
@@ -65,6 +84,14 @@
           </div>
         </div>
       </div>
+    </section>
+
+    <!-- IGNORED URLS -->
+    <section id="view-ignored" class="view">
+      <div id="ignored-toolbar">
+        <input type="text" id="ignored-search" placeholder="Search ignored URLs…">
+      </div>
+      <div id="ignored-list"></div>
     </section>
   </div>
 

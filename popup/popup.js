@@ -1,7 +1,9 @@
 import {
-  getAllData, getTrackedUrl, trackUrl, updateUrlTags, untrackUrl, createTag,
   getEffectiveColor, sortByName
 } from '../shared/storage.js';
+import {
+  createTag, getAllData, getTrackedUrl, trackUrl, updateUrlTags, untrackUrl
+} from '../shared/api.js';
 import { suggestTags } from '../shared/suggestions.js';
 
 let currentTab = null;
@@ -21,20 +23,33 @@ async function init() {
   $('page-title').textContent = tab.title || tab.url;
   $('page-url').textContent = tab.url;
 
-  const data = await getAllData();
-  allTags = data.tags;
-  allUrls = data.urls;
-
-  trackedRecord = await getTrackedUrl(tab.url);
-  if (trackedRecord) {
-    selectedTagIds = [...trackedRecord.tagIds];
-    $('track-btn').classList.add('hidden');
-    $('untrack-btn').classList.remove('hidden');
-  }
+  await refreshState({ resetSelectionFromTracked: true });
 
   renderChips();
   renderSuggestions();
   bindEvents();
+}
+
+async function refreshState({ resetSelectionFromTracked = false } = {}) {
+  const data = await getAllData();
+  allTags = data.tags;
+  allUrls = data.urls;
+  trackedRecord = currentTab?.url ? await getTrackedUrl(currentTab.url) : null;
+
+  if (resetSelectionFromTracked) {
+    selectedTagIds = trackedRecord ? [...trackedRecord.tagIds] : selectedTagIds.filter(id => allTags.some(t => t.id === id));
+  } else {
+    selectedTagIds = selectedTagIds.filter(id => allTags.some(t => t.id === id));
+  }
+
+  $('track-btn').classList.toggle('hidden', Boolean(trackedRecord));
+  $('untrack-btn').classList.toggle('hidden', !trackedRecord);
+}
+
+async function refreshAndRender(options) {
+  await refreshState(options);
+  renderChips();
+  renderSuggestions();
 }
 
 function renderSuggestions() {
@@ -159,39 +174,51 @@ async function createAndAddTag(name) {
   if (!name.trim()) return;
   try {
     const newTag = await createTag({ name: name.trim() });
-    allTags.push(newTag);
+    await refreshState();
     $('tag-input').value = '';
     $('tag-dropdown').classList.add('hidden');
     await selectTag(newTag.id);
   } catch (e) {
-    console.error(e);
+    showToast(e.message, 'error');
   }
 }
 
 async function persistTags() {
   if (!trackedRecord) return;
-  await updateUrlTags(trackedRecord.id, selectedTagIds);
+  try {
+    await updateUrlTags(trackedRecord.id, selectedTagIds);
+    await refreshState({ resetSelectionFromTracked: true });
+    renderChips();
+    renderSuggestions();
+  } catch (error) {
+    showToast(error.message, 'error');
+  }
 }
 
 async function trackPage() {
-  trackedRecord = await trackUrl({
-    url: currentTab.url,
-    title: currentTab.title,
-    favicon: currentTab.favIconUrl || '',
-    tagIds: selectedTagIds
-  });
-  $('track-btn').classList.add('hidden');
-  $('untrack-btn').classList.remove('hidden');
+  try {
+    trackedRecord = await trackUrl({
+      url: currentTab.url,
+      title: currentTab.title,
+      favicon: currentTab.favIconUrl || '',
+      tagIds: selectedTagIds
+    });
+    await refreshAndRender({ resetSelectionFromTracked: true });
+  } catch (error) {
+    showToast(error.message, 'error');
+  }
 }
 
 async function untrackPage() {
   if (!trackedRecord) return;
-  await untrackUrl(trackedRecord.id);
-  trackedRecord = null;
-  selectedTagIds = [];
-  renderChips();
-  $('untrack-btn').classList.add('hidden');
-  $('track-btn').classList.remove('hidden');
+  try {
+    await untrackUrl(trackedRecord.id);
+    trackedRecord = null;
+    selectedTagIds = [];
+    await refreshAndRender();
+  } catch (error) {
+    showToast(error.message, 'error');
+  }
 }
 
 function bindEvents() {
@@ -235,6 +262,12 @@ function bindEvents() {
       dropdown.classList.add('hidden');
     }
   });
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes.branchmarkData) {
+      refreshAndRender({ resetSelectionFromTracked: Boolean(trackedRecord) }).catch(console.error);
+    }
+  });
 }
 
 function updateDropdownActive(items) {
@@ -245,4 +278,17 @@ function escapeHtml(str) {
   return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-init();
+function showToast(message, variant = 'info') {
+  document.getElementById('popup-toast')?.remove();
+  const toast = document.createElement('div');
+  toast.id = 'popup-toast';
+  toast.className = variant;
+  toast.textContent = message;
+  document.body.appendChild(toast);
+  setTimeout(() => toast.remove(), 4000);
+}
+
+init().catch(error => {
+  console.error('Branchmarks popup failed to initialize:', error);
+  showToast(error.message || 'Branchmarks failed to load', 'error');
+});
