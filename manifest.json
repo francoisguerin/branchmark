@@ -14,7 +14,7 @@
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
-      "js": ["content/ribbon.js"],
+      "js": ["content/page-modal.js"],
       "run_at": "document_idle"
     }
   ]

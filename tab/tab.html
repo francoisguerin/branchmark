@@ -63,11 +63,23 @@
               <div id="color-picker"></div>
             </div>
             <div class="field">
+              <label>Tree View</label>
+              <div id="editor-tree-expanded" class="segmented-control tree-expansion-control" role="group" aria-label="Tree view default for this tag">
+                <button type="button" data-expanded="false">Collapsed</button>
+                <button type="button" data-expanded="true">Expanded</button>
+              </div>
+            </div>
+            <div class="field">
               <label>Parent tags</label>
               <div id="parent-picker"></div>
             </div>
+            <div class="field">
+              <label>Child tags</label>
+              <div id="child-picker"></div>
+            </div>
             <div id="editor-actions">
               <button id="editor-save" class="btn-primary">Save</button>
+              <button id="editor-rename" class="btn-secondary hidden">Rename</button>
               <button id="editor-child" class="btn-secondary hidden">New child</button>
               <button id="editor-parent" class="btn-secondary hidden">New parent</button>
               <button id="editor-merge" class="btn-secondary">Merge into…</button>

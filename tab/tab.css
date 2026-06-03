@@ -731,11 +731,11 @@ body {
   text-align: center;
 }
 
-#editor-form { max-width: 480px; }
+#editor-form { max-width: 620px; }
 
 .field { margin-bottom: 20px; }
 
-.field label {
+.field > label {
   display: block;
   font-size: 11px;
   font-weight: 600;
@@ -755,6 +755,29 @@ body {
   outline: none;
 }
 .field input[type="text"]:focus { border-color: var(--accent); box-shadow: 0 0 0 2px #bfdbfe; }
+
+.segmented-control {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
+}
+
+.segmented-control button {
+  padding: 5px 14px;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.segmented-control button.active {
+  background: var(--bg);
+  color: var(--accent);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .08);
+}
 
 /* Color picker */
 #color-picker {
@@ -787,8 +810,9 @@ body {
 }
 .color-swatch.no-color.selected { border-color: var(--text); }
 
-/* Parent picker */
-#parent-picker {
+/* Relationship pickers */
+#parent-picker,
+#child-picker {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -799,15 +823,15 @@ body {
   padding: 6px;
 }
 
-.parent-option {
+.relationship-option {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 4px 6px;
   border-radius: 4px;
 }
-.parent-option:hover { background: var(--bg-hover); }
-.parent-option label {
+.relationship-option:hover { background: var(--bg-hover); }
+.relationship-option label {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -818,15 +842,33 @@ body {
   letter-spacing: normal;
   color: var(--text);
 }
-.parent-option input[type="checkbox"] { cursor: pointer; }
-.parent-option .dot { width: 8px; height: 8px; border-radius: 50%; }
-.parent-option.disabled { opacity: .4; pointer-events: none; }
+.relationship-option input[type="checkbox"] { cursor: pointer; }
+.relationship-option .dot { width: 8px; height: 8px; border-radius: 50%; }
+.relationship-option.disabled {
+  background: var(--bg-subtle);
+  opacity: .48;
+}
+.relationship-option.disabled label,
+.relationship-option.disabled input {
+  cursor: not-allowed;
+}
+.relationship-empty {
+  padding: 4px 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
 
 #editor-actions {
   display: flex;
   gap: 8px;
   margin-top: 8px;
   flex-wrap: wrap;
+}
+
+#editor-actions button {
+  padding-left: 13px;
+  padding-right: 13px;
+  white-space: nowrap;
 }
 
 /* Merge panel */

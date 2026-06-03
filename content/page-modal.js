@@ -1,7 +1,7 @@
-(async function initBranchmarksRibbon() {
+(async function initBranchmarksPageModal() {
   if (window.top !== window) return;
   if (!/^https?:$/.test(location.protocol)) return;
-  if (document.getElementById('branchmarks-ribbon')) return;
+  if (document.getElementById('branchmarks-page-modal')) return;
 
   const page = {
     url: location.href,
@@ -24,9 +24,9 @@
 
   injectStyles();
 
-  const ribbon = document.createElement('div');
-  ribbon.id = 'branchmarks-ribbon';
-  ribbon.innerHTML = `
+  const modal = document.createElement('div');
+  modal.id = 'branchmarks-page-modal';
+  modal.innerHTML = `
     <div class="bm-main">
       <div class="bm-head">
         <strong>Branchmarks</strong>
@@ -36,16 +36,16 @@
     </div>
     <button class="bm-close" title="Close">x</button>
   `;
-  document.documentElement.appendChild(ribbon);
+  document.documentElement.appendChild(modal);
 
-  const body = ribbon.querySelector('.bm-body');
-  const urlEl = ribbon.querySelector('.bm-url');
-  const closeBtn = ribbon.querySelector('.bm-close');
+  const body = modal.querySelector('.bm-body');
+  const urlEl = modal.querySelector('.bm-url');
+  const closeBtn = modal.querySelector('.bm-close');
 
   urlEl.textContent = page.url;
   closeBtn.addEventListener('click', dismiss);
-  ribbon.addEventListener('mouseenter', () => clearTimeout(dismissTimer));
-  ribbon.addEventListener('mouseleave', scheduleDismiss);
+  modal.addEventListener('mouseenter', () => clearTimeout(dismissTimer));
+  modal.addEventListener('mouseleave', scheduleDismiss);
 
   render();
   scheduleDismiss();
@@ -235,11 +235,11 @@
   }
 
   function showError(message) {
-    let error = ribbon.querySelector('.bm-error');
+    let error = modal.querySelector('.bm-error');
     if (!error) {
       error = document.createElement('div');
       error.className = 'bm-error';
-      ribbon.querySelector('.bm-main').appendChild(error);
+      modal.querySelector('.bm-main').appendChild(error);
     }
     error.textContent = message;
     setTimeout(() => error.remove(), 4500);
@@ -253,7 +253,7 @@
   function dismiss() {
     clearTimeout(dismissTimer);
     renderCleanup?.();
-    ribbon.remove();
+    modal.remove();
   }
 })();
 
@@ -279,38 +279,43 @@ function getFavicon() {
 }
 
 function injectStyles() {
-  if (document.getElementById('branchmarks-ribbon-style')) return;
+  if (document.getElementById('branchmarks-page-modal-style')) return;
   const style = document.createElement('style');
-  style.id = 'branchmarks-ribbon-style';
+  style.id = 'branchmarks-page-modal-style';
   style.textContent = `
-    #branchmarks-ribbon {
-      position: fixed;
-      top: 10px;
-      left: 50%;
-      transform: translateX(-50%);
+    #branchmarks-page-modal {
+      position: fixed !important;
+      top: 16px !important;
+      right: 16px !important;
+      left: auto !important;
+      bottom: auto !important;
+      transform: none !important;
       z-index: 2147483647;
-      width: min(820px, calc(100vw - 24px));
+      width: min(380px, calc(100vw - 24px));
       display: flex;
       align-items: flex-start;
-      gap: 12px;
-      padding: 10px 12px;
-      border: 1px solid #d1d5db;
-      border-radius: 8px;
-      background: #fff;
+      gap: 10px;
+      padding: 12px;
+      border: 1px solid #bfdbfe;
+      border-radius: 10px;
+      background: #eff6ff !important;
       color: #111827;
-      box-shadow: 0 10px 32px rgba(15, 23, 42, .18);
+      box-shadow: 0 14px 36px rgba(30, 64, 175, .18);
       font: 13px/1.35 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
-    #branchmarks-ribbon * { box-sizing: border-box; font: inherit; }
-    #branchmarks-ribbon .bm-main { min-width: 0; flex: 1; }
-    #branchmarks-ribbon .bm-head {
+    #branchmarks-page-modal * { box-sizing: border-box; font: inherit; }
+    #branchmarks-page-modal .bm-main { min-width: 0; flex: 1; }
+    #branchmarks-page-modal .bm-head {
       display: flex;
-      align-items: center;
-      gap: 8px;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
       min-width: 0;
-      margin-bottom: 7px;
+      margin-bottom: 8px;
     }
-    #branchmarks-ribbon .bm-url {
+    #branchmarks-page-modal .bm-head strong { color: #1e3a8a; }
+    #branchmarks-page-modal .bm-url {
+      width: 100%;
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -318,36 +323,43 @@ function injectStyles() {
       color: #6b7280;
       font-size: 12px;
     }
-    #branchmarks-ribbon .bm-body,
-    #branchmarks-ribbon .bm-composer,
-    #branchmarks-ribbon .bm-tags,
-    #branchmarks-ribbon .bm-actions {
+    #branchmarks-page-modal .bm-body,
+    #branchmarks-page-modal .bm-composer,
+    #branchmarks-page-modal .bm-tags,
+    #branchmarks-page-modal .bm-actions {
       display: flex;
       align-items: center;
       gap: 6px;
       min-width: 0;
     }
-    #branchmarks-ribbon .bm-body { justify-content: space-between; }
-    #branchmarks-ribbon .bm-composer { flex: 1; }
-    #branchmarks-ribbon .bm-tags { flex-wrap: wrap; }
-    #branchmarks-ribbon .bm-chip {
+    #branchmarks-page-modal .bm-body {
+      align-items: stretch;
+      flex-direction: column;
+      gap: 9px;
+    }
+    #branchmarks-page-modal .bm-composer {
+      align-items: stretch;
+      flex-direction: column;
+    }
+    #branchmarks-page-modal .bm-tags { flex-wrap: wrap; }
+    #branchmarks-page-modal .bm-chip {
       display: inline-flex;
       align-items: center;
       max-width: 240px;
       padding: 2px 7px;
       border: 1px solid #e5e7eb;
       border-radius: 999px;
-      background: #f8fafc;
+      background: #fff;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
       font-size: 11px;
       font-weight: 600;
     }
-    #branchmarks-ribbon .bm-chip.removable { cursor: pointer; }
-    #branchmarks-ribbon .bm-chip.removable:hover { border-color: #ef4444; color: #ef4444; }
-    #branchmarks-ribbon .bm-input-wrap { position: relative; min-width: 180px; flex: 1; }
-    #branchmarks-ribbon input {
+    #branchmarks-page-modal .bm-chip.removable { cursor: pointer; }
+    #branchmarks-page-modal .bm-chip.removable:hover { border-color: #ef4444; color: #ef4444; }
+    #branchmarks-page-modal .bm-input-wrap { position: relative; min-width: 180px; width: 100%; }
+    #branchmarks-page-modal input {
       width: 100%;
       height: 28px;
       padding: 4px 8px;
@@ -357,8 +369,8 @@ function injectStyles() {
       color: #111827;
       outline: none;
     }
-    #branchmarks-ribbon input:focus { border-color: #3b82f6; box-shadow: 0 0 0 2px #bfdbfe; }
-    #branchmarks-ribbon .bm-dropdown {
+    #branchmarks-page-modal input:focus { border-color: #3b82f6; box-shadow: 0 0 0 2px #bfdbfe; }
+    #branchmarks-page-modal .bm-dropdown {
       position: absolute;
       top: 32px;
       left: 0;
@@ -370,8 +382,8 @@ function injectStyles() {
       background: #fff;
       box-shadow: 0 8px 20px rgba(15, 23, 42, .16);
     }
-    #branchmarks-ribbon .bm-dropdown.hidden { display: none; }
-    #branchmarks-ribbon .bm-dropdown button {
+    #branchmarks-page-modal .bm-dropdown.hidden { display: none; }
+    #branchmarks-page-modal .bm-dropdown button {
       display: block;
       width: 100%;
       padding: 7px 9px;
@@ -381,11 +393,11 @@ function injectStyles() {
       text-align: left;
       cursor: pointer;
     }
-    #branchmarks-ribbon .bm-dropdown button:hover { background: #f1f5f9; }
-    #branchmarks-ribbon .bm-actions { flex-shrink: 0; }
-    #branchmarks-ribbon .bm-primary,
-    #branchmarks-ribbon .bm-secondary,
-    #branchmarks-ribbon .bm-close {
+    #branchmarks-page-modal .bm-dropdown button:hover { background: #f1f5f9; }
+    #branchmarks-page-modal .bm-actions { flex-shrink: 0; }
+    #branchmarks-page-modal .bm-primary,
+    #branchmarks-page-modal .bm-secondary,
+    #branchmarks-page-modal .bm-close {
       height: 28px;
       padding: 0 10px;
       border-radius: 6px;
@@ -395,28 +407,29 @@ function injectStyles() {
       cursor: pointer;
       font-weight: 600;
     }
-    #branchmarks-ribbon .bm-primary { border-color: #3b82f6; background: #3b82f6; color: #fff; }
-    #branchmarks-ribbon .bm-ignore {
+    #branchmarks-page-modal .bm-primary { border-color: #3b82f6; background: #3b82f6; color: #fff; }
+    #branchmarks-page-modal .bm-ignore {
       border-color: #fed7aa;
       background: #fff7ed;
       color: #c2410c;
     }
-    #branchmarks-ribbon .bm-ignore:hover {
+    #branchmarks-page-modal .bm-ignore:hover {
       border-color: #fb923c;
       background: #ffedd5;
     }
-    #branchmarks-ribbon .bm-secondary:not(.bm-ignore):hover,
-    #branchmarks-ribbon .bm-close:hover { background: #f1f5f9; }
-    #branchmarks-ribbon .bm-muted { color: #6b7280; font-size: 12px; }
-    #branchmarks-ribbon .bm-error {
+    #branchmarks-page-modal .bm-secondary:not(.bm-ignore):hover,
+    #branchmarks-page-modal .bm-close:hover { background: #f1f5f9; }
+    #branchmarks-page-modal .bm-muted { color: #6b7280; font-size: 12px; }
+    #branchmarks-page-modal .bm-error {
       margin-top: 7px;
       color: #991b1b;
       font-size: 12px;
     }
-    #branchmarks-ribbon .bm-close {
+    #branchmarks-page-modal .bm-close {
       width: 28px;
       padding: 0;
       flex: 0 0 auto;
+      background: rgba(255,255,255,.72);
     }
   `;
   document.documentElement.appendChild(style);

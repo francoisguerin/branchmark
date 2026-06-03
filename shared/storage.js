@@ -1,7 +1,7 @@
 const DATA_KEY = 'branchmarkData';
 const REPAIR_KEY = 'branchmarkRepair';
 const LEGACY_KEYS = ['tags', 'urls'];
-const CURRENT_SCHEMA_VERSION = 4;
+const CURRENT_SCHEMA_VERSION = 5;
 const LOCK_NAME = 'branchmark-storage';
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 
@@ -84,6 +84,7 @@ function normalizeTag(input, existingId = crypto.randomUUID()) {
     id: String(input?.id || existingId),
     name,
     color: sanitizeColor(input?.color),
+    treeExpanded: input?.treeExpanded === true,
     parentIds: uniqueStrings(input?.parentIds),
   };
 }
@@ -374,6 +375,7 @@ export function validateDocument(doc) {
     tag.name = normalizeName(tag.name);
     if (!tag.name) throw new Error('Tag name is required');
     tag.color = sanitizeColor(tag.color);
+    tag.treeExpanded = tag.treeExpanded === true;
     tag.parentIds = uniqueStrings(tag.parentIds);
 
     const nameKey = normalizeNameKey(tag.name);
@@ -501,10 +503,10 @@ export async function getAllData() {
   };
 }
 
-export async function createTag({ name, color = null, parentIds = [] }) {
+export async function createTag({ name, color = null, treeExpanded = false, parentIds = [] }) {
   const tagId = crypto.randomUUID();
   return mutateDocument(doc => {
-    const tag = normalizeTag({ id: tagId, name, color, parentIds }, tagId);
+    const tag = normalizeTag({ id: tagId, name, color, treeExpanded, parentIds }, tagId);
     doc.tagsById[tag.id] = tag;
     validateDocument(doc);
     return saved => saved.tagsById[tag.id];

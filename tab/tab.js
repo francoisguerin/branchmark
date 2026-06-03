@@ -1,6 +1,6 @@
 import {
   getEffectiveColor, getRoots, getChildren, sortByName,
-  getDescendants
+  wouldCreateCycle
 } from '../shared/storage.js';
 import {
   clearRepairReport,
@@ -119,7 +119,7 @@ function bindTabSwitcher() {
       document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
       btn.classList.add('active');
       $(`view-${btn.dataset.tab}`).classList.add('active');
-      if (btn.dataset.tab === 'windows') renderOpenTabs($('windows-search')?.value || '').catch(console.error);
+      if (btn.dataset.tab === 'windows') renderOpenTabs($('windows-search')?.value || '', { reload: true }).catch(console.error);
     });
   });
 }
@@ -353,7 +353,7 @@ function renderTagNode(tag, depth, ancestorIds, q = '') {
   childEls.forEach(childEl => childrenEl.appendChild(childEl));
 
   if (q && !tagSelfMatches && visibleUrls.length === 0 && childEls.length === 0) return null;
-  if (q) wrapper.classList.add('open');
+  if (q || tag.treeExpanded) wrapper.classList.add('open');
 
   wrapper.appendChild(childrenEl);
   return wrapper;
@@ -744,6 +744,10 @@ function bindTagManager() {
     if (selectedTagId) openNewTagForm([selectedTagId]);
   });
   $('editor-parent').addEventListener('click', createParentForSelectedTag);
+  $('editor-rename').addEventListener('click', renameSelectedTag);
+  $('editor-tree-expanded').querySelectorAll('button').forEach(button => {
+    button.addEventListener('click', () => setEditorTreeExpanded(button.dataset.expanded === 'true'));
+  });
   $('editor-save').addEventListener('click', saveTag);
   $('editor-delete').addEventListener('click', deleteSelectedTag);
   $('editor-merge').addEventListener('click', toggleMergePanel);
@@ -760,14 +764,18 @@ function openEditor(tagId) {
 
   $('editor-placeholder').classList.add('hidden');
   $('editor-form').classList.remove('hidden');
+  $('editor-rename').classList.remove('hidden');
   $('editor-child').classList.remove('hidden');
   $('editor-parent').classList.remove('hidden');
   $('merge-panel').classList.add('hidden');
 
   $('editor-name').value = tag.name;
+  setEditorTreeExpanded(tag.treeExpanded === true);
 
   renderColorPicker(tag.color);
   renderParentPicker(tag);
+  renderChildPicker(tag);
+  bindRelationshipPickerState(tag.id);
   renderTagList();
   populateMergeTarget(tagId);
 }
@@ -776,13 +784,16 @@ function openNewTagForm(parentIds = []) {
   selectedTagId = null;
   $('editor-placeholder').classList.add('hidden');
   $('editor-form').classList.remove('hidden');
+  $('editor-rename').classList.add('hidden');
   $('editor-child').classList.add('hidden');
   $('editor-parent').classList.add('hidden');
   $('merge-panel').classList.add('hidden');
   $('editor-name').value = '';
+  setEditorTreeExpanded(false);
 
   renderColorPicker(null);
   renderParentPicker(null, parentIds);
+  renderChildPicker(null);
   renderTagList();
 }
 
@@ -823,18 +834,21 @@ function getSelectedColor() {
   return selected.dataset.color || null;
 }
 
+function setEditorTreeExpanded(expanded) {
+  $('editor-tree-expanded').querySelectorAll('button').forEach(button => {
+    button.classList.toggle('active', button.dataset.expanded === String(Boolean(expanded)));
+  });
+}
+
+function getEditorTreeExpanded() {
+  return Boolean($('editor-tree-expanded').querySelector('[data-expanded="true"].active'));
+}
+
 function renderParentPicker(editingTag, selectedParentIds = []) {
   const picker = $('parent-picker');
   picker.innerHTML = '';
 
-  // Forbidden: the tag itself + all its descendants (would create cycle)
-  const forbidden = new Set();
-  if (editingTag) {
-    forbidden.add(editingTag.id);
-    getDescendants(editingTag.id, state.indexes || state.tags).forEach(id => forbidden.add(id));
-  }
-
-  const candidates = sortByName(state.tags).filter(t => !forbidden.has(t.id));
+  const candidates = sortByName(state.tags);
 
   if (candidates.length === 0) {
     picker.innerHTML = '<div style="padding:4px 6px;color:var(--muted);font-size:12px;">No available parent tags.</div>';
@@ -844,12 +858,15 @@ function renderParentPicker(editingTag, selectedParentIds = []) {
   for (const tag of candidates) {
     const color = getEffectiveColor(tag, state.indexes?.tagsById || state.tags) || '#d1d5db';
     const checked = editingTag?.parentIds.includes(tag.id) ?? selectedParentIds.includes(tag.id);
+    const forbidden = editingTag
+      ? relationshipWouldCreateLoop(editingTag.id, [tag.id], getSelectedChildIds())
+      : false;
     const row = document.createElement('div');
-    row.className = 'parent-option';
+    row.className = `relationship-option${forbidden ? ' disabled' : ''}`;
     const uid = `parent-${tag.id}`;
     row.innerHTML = `
-      <label for="${uid}">
-        <input type="checkbox" id="${uid}" value="${tag.id}"${checked ? ' checked' : ''}>
+      <label for="${uid}" title="${forbidden ? 'Cannot choose this parent because it would create a loop' : ''}">
+        <input type="checkbox" id="${uid}" value="${tag.id}"${checked ? ' checked' : ''}${forbidden ? ' disabled' : ''}>
         <span class="dot" style="background:${color}"></span>
         ${escapeHtml(tag.name)}
       </label>
@@ -863,18 +880,92 @@ function getSelectedParentIds() {
     .map(cb => cb.value);
 }
 
+function renderChildPicker(editingTag) {
+  const picker = $('child-picker');
+  picker.innerHTML = '';
+
+  if (!editingTag) {
+    picker.innerHTML = '<div class="relationship-empty">Save the tag before assigning children.</div>';
+    return;
+  }
+
+  const candidates = sortByName(state.tags);
+  if (candidates.length <= 1) {
+    picker.innerHTML = '<div class="relationship-empty">No available child tags.</div>';
+    return;
+  }
+
+  for (const tag of candidates) {
+    const color = getEffectiveColor(tag, state.indexes?.tagsById || state.tags) || '#d1d5db';
+    const checked = tag.parentIds.includes(editingTag.id);
+    const forbidden = relationshipWouldCreateLoop(editingTag.id, getSelectedParentIds(), [tag.id]);
+    const row = document.createElement('div');
+    row.className = `relationship-option${forbidden ? ' disabled' : ''}`;
+    const uid = `child-${tag.id}`;
+    row.innerHTML = `
+      <label for="${uid}" title="${forbidden ? 'Cannot choose this child because it would create a loop' : ''}">
+        <input type="checkbox" id="${uid}" value="${tag.id}"${checked ? ' checked' : ''}${forbidden ? ' disabled' : ''}>
+        <span class="dot" style="background:${color}"></span>
+        ${escapeHtml(tag.name)}
+      </label>
+    `;
+    picker.appendChild(row);
+  }
+}
+
+function getSelectedChildIds() {
+  return [...$('child-picker').querySelectorAll('input[type="checkbox"]:checked')]
+    .map(cb => cb.value);
+}
+
+function bindRelationshipPickerState(tagId) {
+  const update = () => syncRelationshipPickerDisabled(tagId);
+  $('parent-picker').querySelectorAll('input[type="checkbox"]').forEach(input => input.addEventListener('change', update));
+  $('child-picker').querySelectorAll('input[type="checkbox"]').forEach(input => input.addEventListener('change', update));
+  update();
+}
+
+function syncRelationshipPickerDisabled(tagId) {
+  const selectedParentIds = getSelectedParentIds();
+  const selectedChildIds = getSelectedChildIds();
+
+  $('parent-picker').querySelectorAll('input[type="checkbox"]').forEach(input => {
+    const checked = input.checked;
+    const parentIds = checked ? selectedParentIds : [...selectedParentIds, input.value];
+    setRelationshipDisabled(input, !checked && relationshipWouldCreateLoop(tagId, parentIds, selectedChildIds), 'Cannot choose this parent because it would create a loop');
+  });
+
+  $('child-picker').querySelectorAll('input[type="checkbox"]').forEach(input => {
+    const checked = input.checked;
+    const childIds = checked ? selectedChildIds : [...selectedChildIds, input.value];
+    setRelationshipDisabled(input, !checked && relationshipWouldCreateLoop(tagId, selectedParentIds, childIds), 'Cannot choose this child because it would create a loop');
+  });
+}
+
+function setRelationshipDisabled(input, disabled, title) {
+  input.disabled = disabled;
+  const row = input.closest('.relationship-option');
+  const label = input.closest('label');
+  row?.classList.toggle('disabled', disabled);
+  if (label) label.title = disabled ? title : '';
+}
+
 async function saveTag() {
   const name = $('editor-name').value.trim();
   if (!name) { $('editor-name').focus(); return; }
 
   const color = getSelectedColor();
+  const treeExpanded = getEditorTreeExpanded();
   const parentIds = getSelectedParentIds();
+  const childIds = selectedTagId ? getSelectedChildIds() : [];
 
   try {
     if (selectedTagId) {
-      await updateTag(selectedTagId, { name, color, parentIds });
+      validateProjectedRelationships(selectedTagId, parentIds, childIds);
+      await updateTag(selectedTagId, { name, color, treeExpanded, parentIds });
+      await saveChildRelationships(selectedTagId, childIds);
     } else {
-      const newTag = await createTag({ name, color, parentIds });
+      const newTag = await createTag({ name, color, treeExpanded, parentIds });
       selectedTagId = newTag.id;
     }
     state = await getAllData();
@@ -884,6 +975,80 @@ async function saveTag() {
   } catch (e) {
     showToast(e.message, 'error');
   }
+}
+
+async function renameSelectedTag() {
+  if (!selectedTagId) return;
+  const tag = state.indexes?.tagsById.get(selectedTagId) || state.tags.find(t => t.id === selectedTagId);
+  if (!tag) return;
+
+  const name = await promptDialog({
+    title: 'Rename tag',
+    message: `Rename "${tag.name}".`,
+    placeholder: 'Tag name',
+    confirmLabel: 'Rename',
+    initialValue: tag.name,
+  });
+  if (!name?.trim() || name.trim() === tag.name) return;
+
+  try {
+    await updateTag(tag.id, { name: name.trim() });
+    state = await getAllData();
+    renderTree($('tree-search').value);
+    renderTagList($('tags-search').value);
+    openEditor(tag.id);
+  } catch (error) {
+    showToast(error.message, 'error');
+  }
+}
+
+function relationshipWouldCreateLoop(tagId, parentIds, childIds) {
+  try {
+    validateProjectedRelationships(tagId, parentIds, childIds);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function validateProjectedRelationships(tagId, parentIds, childIds) {
+  if (parentIds.includes(tagId) || childIds.includes(tagId)) {
+    throw new Error('A tag cannot be its own parent or child');
+  }
+
+  const projected = state.tags.map(tag => {
+    if (tag.id === tagId) return { ...tag, parentIds: [...parentIds] };
+    const nextParentIds = new Set(tag.parentIds);
+    if (childIds.includes(tag.id)) nextParentIds.add(tagId);
+    else nextParentIds.delete(tagId);
+    return { ...tag, parentIds: [...nextParentIds] };
+  });
+
+  for (const tag of projected) {
+    if (tag.parentIds.includes(tag.id)) throw new Error(`"${tag.name}" cannot be its own parent`);
+    for (const parentId of tag.parentIds) {
+      if (wouldCreateCycle(tag.id, parentId, projected)) {
+        throw new Error('This parent/child selection would create a loop');
+      }
+    }
+  }
+}
+
+async function saveChildRelationships(tagId, childIds) {
+  const selectedChildren = new Set(childIds);
+  const updates = [];
+  for (const tag of state.tags) {
+    if (tag.id === tagId) continue;
+    const isChild = tag.parentIds.includes(tagId);
+    const shouldBeChild = selectedChildren.has(tag.id);
+    if (isChild === shouldBeChild) continue;
+
+    const parentIds = shouldBeChild
+      ? [...tag.parentIds, tagId]
+      : tag.parentIds.filter(parentId => parentId !== tagId);
+    updates.push(updateTag(tag.id, { parentIds }));
+  }
+  await Promise.all(updates);
 }
 
 async function createParentForSelectedTag() {
@@ -1108,11 +1273,11 @@ function confirmDialog({ title, message, confirmLabel = 'Confirm', danger = fals
   return dialog({ title, message, confirmLabel, danger, kind: 'confirm' });
 }
 
-function promptDialog({ title, message, placeholder = '', confirmLabel = 'Create' }) {
-  return dialog({ title, message, placeholder, confirmLabel, kind: 'prompt' });
+function promptDialog({ title, message, placeholder = '', confirmLabel = 'Create', initialValue = '' }) {
+  return dialog({ title, message, placeholder, confirmLabel, initialValue, kind: 'prompt' });
 }
 
-function dialog({ title, message, placeholder, confirmLabel, danger = false, kind }) {
+function dialog({ title, message, placeholder, confirmLabel, initialValue = '', danger = false, kind }) {
   ensureDialogStyles();
   return new Promise(resolve => {
     const backdrop = document.createElement('div');
@@ -1128,6 +1293,7 @@ function dialog({ title, message, placeholder, confirmLabel, danger = false, kin
     const input = document.createElement('input');
     input.type = 'text';
     input.placeholder = placeholder || '';
+    input.value = initialValue;
     input.classList.toggle('hidden', kind !== 'prompt');
 
     const actions = document.createElement('div');
@@ -1157,7 +1323,12 @@ function dialog({ title, message, placeholder, confirmLabel, danger = false, kin
       if (event.key === 'Escape') close(kind === 'prompt' ? null : false);
       if (event.key === 'Enter') close(kind === 'prompt' ? input.value.trim() : true);
     });
-    (kind === 'prompt' ? input : confirm).focus();
+    if (kind === 'prompt') {
+      input.focus();
+      input.select();
+    } else {
+      confirm.focus();
+    }
   });
 }
 

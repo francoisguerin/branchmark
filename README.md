@@ -5,7 +5,7 @@ A Chrome extension for saving pages into a lightweight bookmark library organize
 ## Features
 
 - Track the current tab from the extension popup.
-- Show an on-page ribbon for tracked or untracked pages with quick track, untrack, close, and ignore actions.
+- Show an on-page modal for tracked or untracked pages with quick track, untrack, close, and ignore actions.
 - Add existing tags or create new tags while saving a page.
 - Get tag suggestions based on similar saved URLs and page titles.
 - Browse saved pages in a hierarchical tag tree.
@@ -30,7 +30,7 @@ A Chrome extension for saving pages into a lightweight bookmark library organize
 │   ├── popup.css
 │   └── popup.js
 ├── content/
-│   └── ribbon.js          # On-page tracking/ignore ribbon
+│   └── page-modal.js      # On-page tracking/ignore modal
 ├── tab/
 │   ├── tab.html           # Full-page bookmark manager
 │   ├── tab.css
@@ -68,7 +68,7 @@ The **Open Tabs** view lists normal Chrome windows and their open tabs with favi
 The extension stores all data in `chrome.storage.local` under a versioned `branchmarkData` document:
 
 - `schemaVersion`, `revision`, and `updatedAt` metadata.
-- `tagsById`: tag records with `id`, `name`, `color`, and `parentIds`.
+- `tagsById`: tag records with `id`, `name`, `color`, `treeExpanded`, and `parentIds`.
 - `urlsById`: tracked page records with `id`, `url`, `title`, `favicon`, `addedAt`, `toRead`, and `tagIds`.
 - `ignoredUrlsByHref`: ignored page records with `url`, `title`, `favicon`, and `ignoredAt`.
 
@@ -90,6 +90,6 @@ The extension currently requests:
 - `storage`: save tags and tracked URLs locally.
 - `tabs`: read active and open tab titles, URLs, and favicons for tracking and the Open Tabs view.
 - `activeTab`: active-tab access for popup workflows.
-- `http://*/*` and `https://*/*` content-script matches: show the optional on-page ribbon for tracking, untracking, and ignoring URLs.
+- `http://*/*` and `https://*/*` content-script matches: show the optional on-page modal for tracking, untracking, and ignoring URLs.
 
 Review these as the extension evolves; permissions can likely be tightened depending on the final browser API usage.
